@@ -19,6 +19,16 @@ visitors to the new address.
   - New snow is the observer's measured snowfall, not the change in depth.
   - The map colors them like every other station; reports more than 3 days old stay gray.
 
+- **Q1: jumpy snow-depth sensors aren't scored (v1.4).** If more than 10% of a station's
+  hour-to-hour depth changes over the last 48 hours are bigger than 6" (a real storm adds about
+  1–3" an hour), or its daily depths both rise and fall by more than 24" within 10 days, the
+  station shows "Not scored" with a note. Its charts still show the raw readings, and its map
+  dot stays plain grey. A daily depth that spikes for one day and comes straight back is left
+  out of new snow. See `js/scorer.js`. On Nov 28 2026 this flagged Malgine (AB) and
+  Chilliwack River (BC), 2 of 196 Canadian stations. SNOTEL map colors come from the main
+  site's summary file, so a jumpy SNOTEL station would still be colored on the map (its card
+  and site page are checked).
+
 ## How it differs from the main app
 
 - Its own web address (x.stashfinder.app), so its saved sites and offline copy are completely

@@ -95,6 +95,90 @@ export function atLeast24(new72, new24) {
   return Math.max(new72, new24);
 }
 
+// ---- Jumpy snow-depth sensors (Q1) ---------------------------------------------------
+//
+// A few stations' depth sensors bounce wildly (Malgine, AB: 30" to 125" from hour to hour,
+// Nov 2026). Scored as-is, that reads as "+55" new, Epic". A real storm adds about 1-3" an
+// hour, so a station whose depth often moves more than 6" in one hour isn't trusted: it gets
+// no score, and its charts still show the raw readings.
+
+export const JUMPY_STEP_IN = 6;          // one hour-to-hour change bigger than this is a jump
+export const JUMPY_SHARE = 0.10;         // more than this share of changes are jumps = jumpy
+export const JUMPY_WINDOW_HOURS = 48;
+const JUMPY_MIN_PAIRS = 12;              // too few readings to judge: leave it alone
+export const DAILY_JUMP_IN = 24;         // a day-to-day change this big is suspicious
+const DAILY_WINDOW_DAYS = 10;
+
+/** Rating for a station whose readings can't be trusted. Drawn like "No data" (grey, –). */
+export const NOT_SCORED = Object.freeze({ key: 'nodata', label: 'Not scored' });
+
+/**
+ * Is the depth sensor jumping around? Looks at the hourly readings in the 48 hours up to
+ * endMs. Returns null if not, else { lo, hi, span } (the range of depths it reported).
+ */
+export function hourlyJumpiness(hours, endMs) {
+  const xs = hours
+    .filter((h) => h.depth != null && h.t <= endMs && h.t > endMs - JUMPY_WINDOW_HOURS * HOUR)
+    .sort((a, b) => a.t - b.t);
+  let pairs = 0, jumps = 0;
+  for (let i = 1; i < xs.length; i++) {
+    if (xs[i].t - xs[i - 1].t > 2 * HOUR) continue; // across a gap: not one hour's change
+    pairs++;
+    if (Math.abs(xs[i].depth - xs[i - 1].depth) > JUMPY_STEP_IN) jumps++;
+  }
+  if (pairs < JUMPY_MIN_PAIRS || jumps / pairs <= JUMPY_SHARE) return null;
+  const d = xs.map((h) => h.depth);
+  return { lo: Math.min(...d), hi: Math.max(...d), span: 'the last 2 days' };
+}
+
+/**
+ * Daily rows (sorted by date) with one-day spikes taken out: a depth that differs from both
+ * the day before and the day after by more than 24", in the same direction (up then back
+ * down, or down then back up), is a bad reading, so its depth becomes null.
+ */
+export function withoutDailySpikes(sorted) {
+  return sorted.map((d, i) => {
+    const prev = sorted[i - 1], next = sorted[i + 1];
+    if (d.depth == null || prev?.depth == null || next?.depth == null) return d;
+    if (daysBetween(prev.date, d.date) !== 1 || daysBetween(d.date, next.date) !== 1) return d;
+    const up = d.depth - prev.depth, back = d.depth - next.depth;
+    const spike = (up > DAILY_JUMP_IN && back > DAILY_JUMP_IN) || (up < -DAILY_JUMP_IN && back < -DAILY_JUMP_IN);
+    return spike ? { ...d, depth: null } : d;
+  });
+}
+
+/**
+ * Daily depths that both rise and fall by more than 24" from one day to the next within the
+ * last 10 days (after spikes are taken out) don't describe real snow. Returns null or
+ * { lo, hi, span }.
+ */
+export function dailyJumpiness(sorted, latestDate) {
+  const xs = sorted.filter((d) => d.depth != null && daysBetween(d.date, latestDate) < DAILY_WINDOW_DAYS);
+  let rise = false, drop = false;
+  for (let i = 1; i < xs.length; i++) {
+    if (daysBetween(xs[i - 1].date, xs[i].date) !== 1) continue;
+    const change = xs[i].depth - xs[i - 1].depth;
+    if (change > DAILY_JUMP_IN) rise = true;
+    if (change < -DAILY_JUMP_IN) drop = true;
+  }
+  if (!rise || !drop) return null;
+  const d = xs.map((x) => x.depth);
+  return { lo: Math.min(...d), hi: Math.max(...d), span: `the last ${DAILY_WINDOW_DAYS} days` };
+}
+
+export function jumpyNote(j) {
+  return `Snow-depth readings are jumping around (${Math.round(j.lo)}–${Math.round(j.hi)}" in ${j.span}), ` +
+    `so this site isn't scored. The charts show the raw readings`;
+}
+
+/** The result for a station whose readings can't be trusted. */
+function notScored(j, rest) {
+  return {
+    score: 0, rating: NOT_SCORED, notes: [jumpyNote(j)], unreliable: j,
+    depthIn: null, new24In: null, new72In: null, ...rest,
+  };
+}
+
 /** The scoring rules. Inputs in inches / °F; any may be null except depth. */
 export function rate({ depth, new24, new72, temp }, minBaseIn = DEFAULT_MIN_BASE_IN) {
   const minBase = Math.max(1, minBaseIn);
@@ -136,7 +220,7 @@ export function rate({ depth, new24, new72, temp }, minBaseIn = DEFAULT_MIN_BASE
  * @param minBaseIn rider's minimum rideable base, inches
  */
 export function score(days, today = todayIso(), minBaseIn = DEFAULT_MIN_BASE_IN) {
-  const sorted = [...days].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const sorted = withoutDailySpikes([...days].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)));
   const lastWith = (key) => [...sorted].reverse().find((d) => d[key] != null);
   const latest = lastWith('depth');
   const latestSwe = lastWith('swe')?.swe ?? null;
@@ -150,6 +234,12 @@ export function score(days, today = todayIso(), minBaseIn = DEFAULT_MIN_BASE_IN)
       asOf: last?.date ?? null, asOfMs: null,
       notes: ['No snow depth reported recently'],
     };
+  }
+
+  const jumpy = dailyJumpiness(sorted, latest.date);
+  if (jumpy) {
+    const temp = latest.tobs ?? latest.tmax ?? null;
+    return notScored(jumpy, { source: 'daily', sweIn: latest.swe ?? latestSwe, tempF: temp, asOf: latest.date, asOfMs: null });
   }
 
   const depth = latest.depth;
@@ -315,6 +405,16 @@ export function scoreHourly(hours, days, nowMs = Date.now(), minBaseIn = DEFAULT
   const cur = currentFromHourly(hours, nowMs);
   if (!cur) return daily;
   if (daily.asOf && daily.depthIn != null && cur.asOfMs < dailyReadingMs(daily.asOf, tz)) return daily;
+  // (daily.depthIn is null for a jumpy daily record too, so hourly readings are still checked.)
+
+  const sig = silence(cur, nowMs);
+  const jumpy = hourlyJumpiness(hours, cur.asOfMs);
+  if (jumpy) {
+    return notScored(jumpy, {
+      source: 'hourly', sweIn: cur.swe ?? daily.sweIn, tempF: cur.temp ?? daily.tempF,
+      asOf: localIso(new Date(cur.asOfMs)), asOfMs: cur.asOfMs, silent: sig,
+    });
+  }
 
   const inputs = {
     depth: cur.depth,
@@ -325,7 +425,6 @@ export function scoreHourly(hours, days, nowMs = Date.now(), minBaseIn = DEFAULT
   inputs.new72 = atLeast24(cur.new72 ?? daily.new72In, inputs.new24);
   const r = rate(inputs, minBaseIn);
   // A silent station leads its notes: it matters more than anything else on the card.
-  const sig = silence(cur, nowMs);
   if (sig) r.notes.unshift(silenceNote(sig, null, nowMs));
   return {
     ...r, source: 'hourly',

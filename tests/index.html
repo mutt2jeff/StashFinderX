@@ -17,7 +17,8 @@
   <script type="module">
     // Same cases as the Android app's SnowScorerTest.kt, so both scorers stay identical.
     import { score, fullDepthFor, addDays, Rating, RIDEABLE_FLOOR, DEFAULT_MIN_BASE_IN,
-             currentFromHourly, scoreHourly, stationTimeToMs, dailyReadingMs, silenceNote } from '../js/scorer.js';
+             currentFromHourly, scoreHourly, stationTimeToMs, dailyReadingMs, silenceNote,
+             hourlyJumpiness, NOT_SCORED } from '../js/scorer.js';
     import { mergeHours } from '../js/readings.js';
     import { summaryRow, mapRating } from '../js/snotel.js';
     import { matchesSearch, normalizeSearch } from '../js/search.js';
@@ -216,6 +217,42 @@
     });
     test('hourly readings over a week old are never used', () => {
       eq(currentFromHourly(hourly(flat(10, 30), { lagHours: 170 }), NOW), null);
+    });
+
+    // ---- Jumpy snow-depth sensors (Q1, Malgine AB, Nov 2026) --------------------------
+    test('a sensor bouncing 30-125" every few hours is not scored', () => {
+      const bounce = Array.from({ length: 48 }, (_, i) => [40, 110, 35, 125, 60, 90][i % 6]);
+      const s = scoreHourly(hourly(bounce), [], NOW, 18);
+      eq(s.rating, NOT_SCORED); eq(s.depthIn, null); eq(s.new24In, null);
+      ok(s.notes[0].startsWith('Snow-depth readings are jumping around (35–125"'), s.notes[0]);
+    });
+    test('a real storm (2" an hour for 20 hours) is scored normally', () => {
+      const storm = [...flat(30, 20), ...Array.from({ length: 20 }, (_, i) => 22 + 2 * i)];
+      const s = scoreHourly(hourly(storm), [], NOW, 18);
+      ok(s.rating !== NOT_SCORED, 'flagged'); eq(s.rating, Rating.EPIC); ok(s.new24In >= 36, `new24 ${s.new24In}`);
+    });
+    test('one bad hourly reading does not make a station jumpy', () => {
+      const hrs = [...flat(30, 30), 145, ...flat(17, 30)];
+      eq(hourlyJumpiness(hourly(hrs), NOW), null);
+      ok(scoreHourly(hourly(hrs), [], NOW, 18).rating !== NOT_SCORED, 'flagged');
+    });
+    test('a gap in the readings is not counted as a jump', () => {
+      // 10h at 30", 10h silent (snowing), then 10h at 60": one big change, but across a gap
+      const hrs = [...hourly(flat(10, 30), { lagHours: 20 }), ...hourly(flat(10, 60))];
+      eq(hourlyJumpiness(hrs, NOW), null);
+    });
+    test('daily: a one-day spike is ignored, not counted as new snow', () => {
+      const s = score(series([30, 30, 30, 90, 30, 30]), today);
+      ok(s.rating !== NOT_SCORED, 'flagged'); eq(s.depthIn, 30); eq(s.new72In, 0);
+    });
+    test('daily: depths that jump up and down (Malgine 11/19-27) are not scored', () => {
+      const s = score(series([106, 109, 102, 105, 100, 39, 50, 40, 113]), today);
+      eq(s.rating, NOT_SCORED); eq(s.depthIn, null);
+      ok(s.notes[0].includes('39–113"'), s.notes[0]);
+    });
+    test('daily: two big storm days in a row are scored normally', () => {
+      const s = score(series([20, 20, 50, 76, 72]), today);
+      ok(s.rating !== NOT_SCORED, 'flagged'); eq(s.depthIn, 72);
     });
 
     // ---- Silent stations (heavy snow blocks the signal) -------------------------------
