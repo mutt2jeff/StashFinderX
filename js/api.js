@@ -20,7 +20,11 @@ const ECCC = 'https://api.weather.gc.ca/collections/citypageweather-realtime/ite
 const dataFile = (name) => new URL(`../data/${name}`, import.meta.url).href;
 // StashFinder X builds only its own ACIS files. The BC, Alberta and SNOTEL files come from the
 // main app's site, so nobody's servers are asked for them twice.
-const MAIN_DATA = 'https://mutt2jeff.github.io/Snowscout/data/';
+// The main site is moving from mutt2jeff.github.io/Snowscout to its own address, stashfinder.app
+// (Nov 2026). Until that's finished, stashfinder.app only forwards visitors, and a forwarded
+// download is refused here (no CORS header), so getJson falls back to the old address.
+const MAIN_DATA = 'https://stashfinder.app/data/';
+const OLD_MAIN_DATA = 'https://mutt2jeff.github.io/Snowscout/data/';
 const mainDataFile = (name) => MAIN_DATA + name;
 const STATION_CACHE_KEY = 'ssx.stations.v2'; // v2: adds each station's time zone
 const HOUR = 3600000;
@@ -76,7 +80,26 @@ const REUSE_READINGS_MS = 15 * 60 * 1000;
 const RETRY_DELAYS_MS = [700, 1800];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Set once stashfinder.app couldn't be read this session, so later downloads go straight to the
+// old address instead of trying the new one every time.
+let mainDataUnreachable = false;
+
+/** Main-site files: one quick try at stashfinder.app, then the old github.io address. */
 async function getJson(url, init = {}) {
+  if (!url.startsWith(MAIN_DATA)) return getJsonDirect(url, init);
+  const oldUrl = OLD_MAIN_DATA + url.slice(MAIN_DATA.length);
+  if (!mainDataUnreachable) {
+    try {
+      const res = await fetch(url, { headers: { Accept: 'application/json' }, ...init });
+      if (res.ok) return res.json();
+    } catch {
+      mainDataUnreachable = true; // forwarded, blocked or offline: use the old address
+    }
+  }
+  return getJsonDirect(oldUrl, init);
+}
+
+async function getJsonDirect(url, init = {}) {
   let lastError;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     if (attempt) await sleep(RETRY_DELAYS_MS[attempt - 1]);

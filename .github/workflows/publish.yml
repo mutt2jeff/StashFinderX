@@ -7,7 +7,7 @@
 # the ACIS data files and pushes it, but only when something changed. No Cloudflare keys needed.
 #
 # The BC, Alberta and SNOTEL files are NOT built here: the app reads them from the main
-# StashFinder site (mutt2jeff.github.io/Snowscout/data/), so those sources aren't asked twice.
+# StashFinder site (stashfinder.app/data/, old address mutt2jeff.github.io/Snowscout/data/), so those sources aren't asked twice.
 #
 # Runs when you upload changes, about every 30 minutes (the script only downloads from ACIS
 # when its files are ~3 hours old, or a state was added), and when you press "Run workflow"
