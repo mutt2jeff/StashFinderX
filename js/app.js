@@ -210,8 +210,8 @@ function renderPro() {
           <p class="small">Pro is a one-time ${PRO_PRICE}. It adds fresh-snow alerts, up to ${PRO_SITES} saved sites, and a
             minimum base for each site. It helps cover what the app really costs: Apple and Google developer fees,
             the Mac that builds the iPhone app, server fees for the small services behind the app, and the hours
-            spent fixing things when a government site changes. It also pays for continued development: new snow
-            sources, new features and fixes, every season.</p>
+            spent fixing things when a government site changes. It also helps pay for continued development, such as new snow
+            sources, new features and fixes.</p>
           <p class="small"><b>No subscription. No ads. No account. Pay once and it's yours.</b></p>
           <p class="small">Thanks for riding with it.<br>– David, a snowmobiler who built this for my own riding</p>
         </section>
