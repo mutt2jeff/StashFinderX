@@ -275,6 +275,7 @@ h1, h2, h3, p { margin: 0; }
   stroke: var(--surface); stroke-width: 3px; paint-order: stroke; }
 .chart .gap { fill: var(--mine); opacity: .12; }
 .chart text.gap-label { fill: var(--mine); font-size: 11px; font-weight: 600; }
+.depth-out { color: var(--mine); font-weight: 600; margin-top: 4px; }
 .forecast { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
 .forecast .what { flex: 1; min-width: 0; }
 .forecast .name { font-weight: 600; font-size: 15px; }

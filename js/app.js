@@ -51,9 +51,11 @@ function readingTime(s, c = {}) {
     // Our BC or Alberta data feed is behind: that's not the station's fault.
     if (s.feedStale) return `Last update ${when} · ${s.feedStale} data delayed`;
     // Silent station (snowed in / no signal): say so plainly, it's not current.
-    if (s.silent) return s.silent.sensorOnly ? `Depth sensor silent since ${when}` : `Last report ${when} · no signal`;
+    if (s.silent) return s.silent.sensorOnly ? `Depth sensor not working since ${when}` : `Last report ${when} · no signal`;
     return `As of ${when}${c.hourlyFromSave ? ' (saved)' : ''}`;
   }
+  // Daily depth is the newest, but the station still sends temperature (Harts Pass).
+  if (s.silent?.sensorOnly) return `Depth sensor not working since ${shortTime(s.silent.sinceMs)}`;
   if (s.asOf && s.observer) {
     // Observer stations (ACIS) report once a day, usually around 7 AM.
     const ago = daysBetween(s.asOf, localIso());
@@ -1001,7 +1003,9 @@ function depthChart(days) {
  * Hourly snow depth (bars) and air temperature (line, own scale) for the last 48 hours,
  * so riders can see today's snowfall and whether the sensor is bouncing around.
  * Hours with no data (empty readings) are left as gaps; if the station has gone silent,
- * the chart runs up to now with the silent stretch shaded "No signal".
+ * the chart runs up to now with the silent stretch shaded "No signal". If only the depth
+ * sensor has stopped (temperature still arriving, like Harts Pass in Nov 2026), the
+ * temperature line is still drawn, the stretch is shaded "No depth data" and a note says so.
  */
 function hourlyChart(hours, silent = null) {
   const HOUR = 3600000;
@@ -1009,7 +1013,9 @@ function hourlyChart(hours, silent = null) {
   const latest = silent ? Math.max(lastRow, Math.floor((Date.now() - HOUR) / HOUR) * HOUR) : lastRow;
   const pts = hours.filter((h) => h.t > latest - 48 * HOUR);
   const withDepth = pts.filter((h) => h.depth != null);
-  if (withDepth.length < 4) return '<p class="small muted">Not enough hourly readings to chart.</p>';
+  const temps = pts.filter((h) => h.tobs != null);
+  if (withDepth.length < 4 && temps.length < 4) return '<p class="small muted">Not enough hourly readings to chart.</p>';
+  const depthOut = !!silent?.sensorOnly;
 
   const W = 340, H = 170, top = 18, bottom = 18, chartH = H - top - bottom;
   const t0 = latest - 47 * HOUR;
@@ -1022,7 +1028,7 @@ function hourlyChart(hours, silent = null) {
     const gx = Math.max(0, xOf(silent.sinceMs) + slot);
     if (gx < W - 2) {
       out += `<rect class="gap" x="${gx.toFixed(1)}" y="${top}" width="${(W - gx).toFixed(1)}" height="${chartH}"/>`;
-      if (W - gx > 44) out += `<text class="gap-label" x="${((gx + W) / 2).toFixed(1)}" y="${top + chartH / 2}">No signal</text>`;
+      if (W - gx > 44) out += `<text class="gap-label" x="${((gx + W) / 2).toFixed(1)}" y="${top + chartH / 2}">${depthOut ? 'No depth data' : 'No signal'}</text>`;
     }
   }
 
@@ -1032,10 +1038,9 @@ function hourlyChart(hours, silent = null) {
       `<title>${new Date(h.t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric' })}: ${Math.round(h.depth)}"${h.tobs != null ? `, ${Math.round(h.tobs)}°F` : ''}</title></rect>`;
   }
   const last = withDepth[withDepth.length - 1];
-  out += `<text x="${Math.min(W - 10, xOf(last.t) + slot / 2).toFixed(1)}" y="${(top + chartH - (last.depth / max) * chartH - 4).toFixed(1)}">${Math.round(last.depth)}"</text>`;
+  if (last) out += `<text x="${Math.min(W - 10, xOf(last.t) + slot / 2).toFixed(1)}" y="${(top + chartH - (last.depth / max) * chartH - 4).toFixed(1)}">${Math.round(last.depth)}"</text>`;
 
   // Temperature line on its own scale, with 32°F marked.
-  const temps = pts.filter((h) => h.tobs != null);
   if (temps.length >= 2) {
     const lo = Math.min(...temps.map((h) => h.tobs), 20), hi = Math.max(...temps.map((h) => h.tobs), 40);
     const yT = (v) => top + chartH - ((v - lo) / (hi - lo)) * chartH;
@@ -1064,7 +1069,9 @@ function hourlyChart(hours, silent = null) {
   }
   out += `<line class="axis" x1="0" x2="${W}" y1="${top + chartH}" y2="${top + chartH}"/>`;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Hourly snow depth and temperature, last 48 hours">${out}</svg>` +
-    '<p class="small muted" style="margin-top:6px">Bars: snow depth · Line: air temperature</p>';
+    '<p class="small muted" style="margin-top:6px">Bars: snow depth · Line: air temperature</p>' +
+    (depthOut ? '<p class="small depth-out">This station\'s snow-depth sensor isn\'t working right now, so there are no new depth bars. ' +
+      'Temperature is still coming in, so the line is current.</p>' : '');
 }
 
 // ---- Settings -----------------------------------------------------------------------

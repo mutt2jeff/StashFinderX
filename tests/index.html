@@ -275,7 +275,22 @@
       const hrs = [...hourly(flat(20, 15), { lagHours: 6 }),
         ...Array.from({ length: 6 }, (_, i) => ({ t: NOW - (5 - i) * HOUR, depth: null, tobs: 22, swe: 3.1 }))];
       const s = scoreHourly(hrs, [], NOW, 18);
-      ok(s.silent?.sensorOnly, 'sensorOnly'); ok(s.notes[0].startsWith('Snow-depth sensor silent'), s.notes[0]);
+      ok(s.silent?.sensorOnly, 'sensorOnly'); ok(s.notes[0].startsWith('Snow-depth sensor not working'), s.notes[0]);
+    });
+    test('depth stopped days ago, temperature still hourly (Harts Pass): sensor note, live temp', () => {
+      // last depth in the daily record only; the hourly download has temperature and SWE but no depth
+      const hrs = Array.from({ length: 30 }, (_, i) => ({ t: NOW - (30 - i) * HOUR, depth: null, tobs: 10 + i * 0.5, swe: 5.6 }));
+      const s = scoreHourly(hrs, [dayRow('2026-11-17', 27), dayRow('2026-11-18', 36, 25)], NOW, 18);
+      eq(s.source, 'daily'); eq(s.depthIn, 36); eq(s.new24In, 9, 'snow totals kept');
+      ok(s.silent?.sensorOnly, JSON.stringify(s.silent));
+      eq(s.silent.sinceMs, dailyReadingMs('2026-11-18', -8));
+      ok(s.notes[0].startsWith('Snow-depth sensor not working'), s.notes[0]);
+      ok(!s.notes.some((n) => n.startsWith('No report since')), s.notes.join(' | '));
+      eq(s.tempF, 24.5, 'latest hourly temperature'); eq(s.sweIn, 5.6, 'latest hourly SWE');
+    });
+    test('whole station quiet (no hourly data at all): daily "No report since" stays', () => {
+      const s = scoreHourly([], [dayRow('2026-11-17', 27), dayRow('2026-11-18', 36)], NOW, 18);
+      eq(s.silent ?? null, null); ok(s.notes.some((n) => n.startsWith('No report since')), s.notes.join(' | '));
     });
     test('a station silent for 3 days still shows its last report (newer than its daily)', () => {
       const hrs = hourly(flat(30, 25), { lagHours: 72 });

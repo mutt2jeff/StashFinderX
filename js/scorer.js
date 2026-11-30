@@ -388,11 +388,30 @@ export function shortTime(ms, nowMs = Date.now()) {
 export function silenceNote(sig, storm = null, nowMs = Date.now()) {
   const when = shortTime(sig.sinceMs, nowMs);
   if (sig.sensorOnly) {
-    return `Snow-depth sensor silent since ${when} – heavy snowfall can block it. Depth is from its last reading`;
+    return `Snow-depth sensor not working since ${when} (temperature still reporting) – heavy snow or ice can block it. Depth and new snow are from its last reading`;
   }
   if (storm?.alert) return `No report since ${when} – ${storm.alert} here, station is likely snowed in. Expect more snow than shown`;
   if (storm?.snowNow) return `No report since ${when} – snowing here per NWS, signal likely blocked. Expect more snow than shown`;
   return `No report since ${when} – station may be snowed in or offline. Numbers are from its last report`;
+}
+
+/**
+ * The daily reading is the newest depth. If hourly temperature or SWE still arrive while
+ * depth has stopped (Harts Pass, Nov 2026: depth once a day, then nothing after Nov 27,
+ * temperature every hour), say it's the depth sensor rather than "No report since", which
+ * reads as if the whole station were down, and show the current temperature. Snow numbers
+ * stay as last reported.
+ */
+function depthSensorOut(daily, hours, nowMs, tz, liveTemp) {
+  if (!daily.asOf || daily.depthIn == null) return daily;
+  const lastReport = [...hours].reverse().find((h) => h.depth != null || h.tobs != null || h.swe != null);
+  if (!lastReport) return daily;
+  const sig = silence({ asOfMs: dailyReadingMs(daily.asOf, tz), lastReportMs: lastReport.t }, nowMs);
+  if (!sig?.sensorOnly) return daily;
+  const notes = daily.notes.filter((n) => !n.startsWith('No report since'));
+  notes.unshift(silenceNote(sig, null, nowMs));
+  const liveSwe = [...hours].reverse().find((h) => h.swe != null)?.swe;
+  return { ...daily, notes, silent: sig, tempF: liveTemp ?? daily.tempF, sweIn: liveSwe ?? daily.sweIn };
 }
 
 /**
@@ -403,11 +422,15 @@ export function silenceNote(sig, storm = null, nowMs = Date.now()) {
 export function scoreHourly(hours, days, nowMs = Date.now(), minBaseIn = DEFAULT_MIN_BASE_IN, tz = -8) {
   const daily = score(days, localIso(new Date(nowMs)), minBaseIn);
   const cur = currentFromHourly(hours, nowMs);
-  if (!cur) return daily;
-  if (daily.asOf && daily.depthIn != null && cur.asOfMs < dailyReadingMs(daily.asOf, tz)) return daily;
+  // Temperature keeps arriving when only the depth sensor has stopped: show the latest.
+  const liveTemp = [...hours].reverse().find((h) => h.tobs != null)?.tobs ?? null;
+  if (!cur || (daily.asOf && daily.depthIn != null && cur.asOfMs < dailyReadingMs(daily.asOf, tz))) {
+    return depthSensorOut(daily, hours, nowMs, tz, liveTemp);
+  }
   // (daily.depthIn is null for a jumpy daily record too, so hourly readings are still checked.)
 
   const sig = silence(cur, nowMs);
+
   const jumpy = hourlyJumpiness(hours, cur.asOfMs);
   if (jumpy) {
     return notScored(jumpy, {
@@ -420,7 +443,7 @@ export function scoreHourly(hours, days, nowMs = Date.now(), minBaseIn = DEFAULT
     depth: cur.depth,
     new24: cur.new24 ?? daily.new24In,
     new72: null,
-    temp: cur.temp ?? daily.tempF,
+    temp: (sig?.sensorOnly ? liveTemp : null) ?? cur.temp ?? daily.tempF,
   };
   inputs.new72 = atLeast24(cur.new72 ?? daily.new72In, inputs.new24);
   const r = rate(inputs, minBaseIn);
