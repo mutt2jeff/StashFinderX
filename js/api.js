@@ -279,6 +279,8 @@ async function fetchGroups(triplets, urlFor) {
  * Daily readings are always fetched (chart, table, fallback). With useHourly, hourly
  * readings are fetched too, and the score uses whichever is newer.
  *
+ * minBase is inches, or a function (triplet -> inches) when sites have their own minimum (Pro).
+ *
  * Every good download is saved on the phone. When NRCS doesn't answer (even after
  * retries), the saved readings are used instead, up to the last hour they cover, and the
  * site is marked so the screen can say "saved". Once the phone has the earlier hours, only
@@ -363,7 +365,8 @@ export async function conditions(triplets, minBase, useHourly = false) {
     if (!reused.has(t) && !dailyFailed && !hourlyFailed) fetched.add(t);
     if (days.length || hours.length) anyData = true;
 
-    let s = useHourly ? scoreHourly(hours, days, now, minBase, tz) : score(days, today, minBase);
+    const mb = typeof minBase === 'function' ? minBase(t) : minBase;
+    let s = useHourly ? scoreHourly(hours, days, now, mb, tz) : score(days, today, mb);
     const couldntLoad = (dailyFailed || hourlyFailed) && !days.length && !hours.length;
     if (couldntLoad) s = { ...s, notes: [province ? `Couldn't load ${province.label} snow data – try refreshing` : "Couldn't reach NRCS – try refreshing"] };
 
@@ -377,7 +380,7 @@ export async function conditions(triplets, minBase, useHourly = false) {
     }
 
     const c = {
-      station, days, hours, score: s, minBase, useHourly,
+      station, days, hours, score: s, minBase: mb, useHourly,
       // Which parts of the shown numbers came from readings saved earlier on this phone.
       dailyFromSave: dailyFailed && days.length > 0,
       hourlyFromSave: hourlyFailed && s.source === 'hourly',

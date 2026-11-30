@@ -5,7 +5,10 @@
 import * as api from './api.js';
 import { matchesSearch } from './search.js';
 import { avalancheForecast, DANGER, US_HOME, CA_HOME } from './avalanche.js';
-import { getSettings, updateSettings, onSettingsChange, toggleSite, isSelected, removeSite, restoreSite, MAX_SITES } from './store.js';
+import {
+  getSettings, updateSettings, onSettingsChange, toggleSite, isSelected, removeSite, restoreSite,
+  FREE_SITES, PRO_SITES, PRO_PRICE, isPro, siteLimit, minBaseFor, setSiteMinBase, alertsActive,
+} from './store.js';
 import { MIN_BASE_RANGE, RIDEABLE_FLOOR, FULL_FRESH_IN, fullDepthFor, addDays, shortTime, daysBetween, localIso } from './scorer.js';
 
 const app = document.getElementById('app');
@@ -139,6 +142,91 @@ const betaInvite = (closable) => `
     ${closable ? `<button type="button" class="x" data-beta-close aria-label="Hide this message">${icon('close')}</button>` : ''}
   </section>`;
 
+// ---- Pro test (BUGS.md P1–P3, temporary) --------------------------------------------
+// Pretend purchase only: there is no payment code in X. Settings › Pro (test) switches back.
+
+/** The message when a site can't be added. Free: offers Pro once, no other nagging. */
+function limitMessage() {
+  if (isPro()) return `<p class="small limit-msg">You can save up to ${PRO_SITES} sites. Remove one to add another.</p>`;
+  return `<div class="invite pro-limit" role="status">
+      <p>You can save up to ${FREE_SITES} sites. Pro saves up to ${PRO_SITES}.</p>
+      <a class="btn" href="#/pro">Upgrade</a>
+      <button type="button" class="btn outline" data-not-now>Not now</button>
+    </div>`;
+}
+
+/** A locked Pro feature: what it does and a link to the Pro screen. */
+const proLocked = (what) => `
+  <p class="small muted">${what}</p>
+  <a class="btn outline" href="#/pro">${icon('add')}Get Pro, ${PRO_PRICE} once</a>`;
+
+/** Sites that would have sent a fresh-snow alert on a phone. */
+function alertHits(sites) {
+  if (!alertsActive()) return [];
+  const { alertInches } = getSettings();
+  return sites.filter((c) => c.score.rating?.key !== 'nodata' && (c.score.new24In ?? 0) >= alertInches);
+}
+
+function alertBanner(sites) {
+  const hits = alertHits(sites);
+  if (!hits.length) return '';
+  const lines = hits.slice(0, 5).map((c) => `<li>${esc(c.station.name)}: ${newInches(c.score.new24In)} in 24h</li>`).join('');
+  const more = hits.length > 5 ? `<li>+${hits.length - 5} more</li>` : '';
+  return `<section class="invite" aria-label="Fresh-snow alert">
+      <b>Fresh snow (alert test)</b>
+      <ul class="small">${lines}${more}</ul>
+      <p class="small muted">On a phone this arrives as a notification. The web version can only show it here.</p>
+    </section>`;
+}
+
+function renderPro() {
+  const pro = isPro();
+  app.innerHTML = `
+    <div class="screen">
+      <header class="topbar has-back">${backButton()}<h1>StashFinder Pro</h1></header>
+      <main class="content">
+        <p class="small limit-msg">Test version: no payment is taken. "Unlock" only pretends you bought Pro.</p>
+        <section class="card setting">
+          <h3>${pro ? 'Pro is unlocked' : `Pro: ${PRO_PRICE}, one time`}</h3>
+          <ul class="small">
+            <li><b>Fresh-snow alerts</b> when a saved site gets new snow</li>
+            <li><b>Up to ${PRO_SITES} saved sites</b> (free: ${FREE_SITES})</li>
+            <li><b>A minimum base for each site</b>, since sites need different amounts of snow</li>
+          </ul>
+          <p class="small muted">Everything else stays free: every snow score, the map, forecasts and avalanche forecasts.</p>
+          ${pro
+            ? '<button type="button" class="btn outline block" data-lock>Go back to free (test)</button>'
+            : `<button type="button" class="btn block" data-unlock>Unlock Pro (test, no payment)</button>`}
+          <button type="button" class="btn outline block" data-restore>Restore purchases</button>
+          <p class="small muted" id="restore-msg" role="status"></p>
+          <p class="small">On iPhone, iOS decides when background checks run, so alerts can arrive late.</p>
+        </section>
+
+        <h2 class="section-title">Why is there a Pro version?</h2>
+        <section class="card setting">
+          <p class="small">The snow data in StashFinder comes free from USDA, BC, Alberta and the weather and avalanche
+            services, and it stays free here. Every site, every snow score, the map and avalanche forecasts are free,
+            with no ads.</p>
+          <p class="small">Pro is a one-time ${PRO_PRICE}. It adds fresh-snow alerts, up to ${PRO_SITES} saved sites, and a
+            minimum base for each site. It helps cover what the app really costs: Apple and Google developer fees,
+            the Mac that builds the iPhone app, and the hours spent fixing things when a government site changes.</p>
+          <p class="small"><b>No subscription. No ads. No account. Pay once and it's yours.</b></p>
+          <p class="small">Thanks for riding with it.<br>– [first name], a snowmobiler who built this for my own riding</p>
+        </section>
+      </main>
+    </div>`;
+  app.querySelector('.content').addEventListener('click', (e) => {
+    if (e.target.closest('[data-unlock]')) { updateSettings({ pro: true }); renderPro(); }
+    else if (e.target.closest('[data-lock]')) { updateSettings({ pro: false }); renderPro(); }
+    else if (e.target.closest('[data-restore]')) {
+      app.querySelector('#restore-msg').textContent = isPro()
+        ? 'Pro is already unlocked on this device.'
+        : 'Test version: no purchases to restore. The phone apps check the Play Store or App Store here.';
+    }
+  });
+  return null;
+}
+
 // ---- Router -------------------------------------------------------------------------
 
 let cleanup = null;
@@ -152,6 +240,7 @@ function route() {
   if (hash.startsWith('#/site/')) cleanup = renderDetail(decodeURIComponent(hash.slice('#/site/'.length)));
   else if (hash === '#/sites') { countView('/choose-sites', 'Choose sites (map and search)'); cleanup = renderSites(); }
   else if (hash === '#/settings') { countView('/settings', 'Settings'); cleanup = renderSettings(); }
+  else if (hash === '#/pro') cleanup = renderPro();
   else { countView('/dashboard', 'Dashboard (my sites)'); cleanup = renderDashboard(); }
 }
 
@@ -213,6 +302,7 @@ function renderDashboard() {
       ${dash.loading && dash.sites.length ? '<div class="progress" aria-label="Updating"></div>' : ''}
       ${dash.error ? errorBanner(dash.error) : ''}
       ${betaDismissed() ? '' : betaInvite(true)}
+      ${alertBanner(dash.sites)}
       ${usedSaved ? `<p class="small muted">The snow data server didn't answer for some readings, so the last ones saved on
         this phone are shown (marked "saved"). Tap refresh to try again.</p>` : ''}
       <div class="chips" role="group" aria-label="Sort">
@@ -222,7 +312,8 @@ function renderDashboard() {
       ${sorted.map((c, i) => siteCard(c, i + 1)).join('')}`;
   }
 
-  const settingsKey = ({ selected, minBase, useHourly }) => JSON.stringify([selected, minBase, useHourly]);
+  const settingsKey = ({ selected, minBase, useHourly, pro, siteMinBase, alertsOn, alertInches }) =>
+    JSON.stringify([selected, minBase, useHourly, pro, siteMinBase, alertsOn, alertInches]);
 
   async function refresh() {
     const st = getSettings();
@@ -230,7 +321,7 @@ function renderDashboard() {
     if (!st.selected.length) { dash.sites = []; draw(); return; }
     dash.loading = true; dash.error = null; draw();
     try {
-      const sites = await api.conditions(st.selected, st.minBase, st.useHourly);
+      const sites = await api.conditions(st.selected, minBaseFor, st.useHourly);
       if (!alive) return;
       // "Updated" is when the readings were downloaded, which may be a few minutes ago when
       // recent readings were reused.
@@ -331,7 +422,7 @@ function renderSites() {
           <button type="button" role="tab" data-mode="map">${icon('map')}Map</button>
         </div>
         <div class="chips" id="chips" role="group" aria-label="Filter"></div>
-        <p class="small limit-msg" id="limit" role="status" hidden>You can save up to ${MAX_SITES} sites. Remove one to add another.</p>
+        <div id="limit" hidden></div>
         <div id="missing"></div>
       </div>
       <div class="sites-body">
@@ -354,8 +445,14 @@ function renderSites() {
   const previewEl = app.querySelector('#preview');
   const limitEl = app.querySelector('#limit');
   const missingEl = app.querySelector('#missing');
-  // Adds or removes a site; shows the limit message when a 26th site is refused.
-  const toggle = (t) => { const ok = toggleSite(t); limitEl.hidden = ok; return ok; };
+  // Adds or removes a site; shows the limit message when a site over the limit is refused.
+  const toggle = (t) => {
+    const ok = toggleSite(t);
+    limitEl.hidden = ok;
+    if (!ok) limitEl.innerHTML = limitMessage();
+    return ok;
+  };
+  limitEl.addEventListener('click', (e) => { if (e.target.closest('[data-not-now]')) limitEl.hidden = true; });
   q.value = picker.query;
   clearBtn.hidden = !picker.query;
 
@@ -373,7 +470,7 @@ function renderSites() {
     const states = [...new Set(stations.map((s) => s.state))].sort();
     const n = getSettings().selected.length;
     chipsEl.innerHTML =
-      `<button type="button" class="chip" data-mine aria-pressed="${picker.mineOnly}">My sites (${n} of ${MAX_SITES})</button>` +
+      `<button type="button" class="chip" data-mine aria-pressed="${picker.mineOnly}">My sites (${n} of ${siteLimit()})</button>` +
       `<button type="button" class="chip" data-state="" aria-pressed="${picker.state == null}">All</button>` +
       states.map((s) => `<button type="button" class="chip" data-state="${esc(s)}" aria-pressed="${picker.state === s}">${esc(s)}</button>`).join('');
   }
@@ -507,7 +604,8 @@ function renderSites() {
   async function showPreview(st) {
     previewFor = st.triplet;
     drawMarkers();
-    const { minBase, useHourly } = getSettings();
+    const { useHourly } = getSettings();
+    const minBase = minBaseFor(st.triplet);
     const cached = api.cachedConditions(st.triplet, minBase, useHourly);
     drawPreview(st, cached, cached ? null : 'loading');
     if (cached) return;
@@ -640,7 +738,8 @@ function renderDetail(triplet) {
   const countOnce = (st) => { if (!counted) { counted = true; countStation(st); } };
 
   async function load() {
-    const { minBase, useHourly } = getSettings();
+    const { useHourly } = getSettings();
+    const minBase = minBaseFor(triplet);
     let c = api.cachedConditions(triplet, minBase, useHourly);
     if (!c) {
       body.innerHTML = '<div class="spinner" aria-label="Loading"></div>';
@@ -759,6 +858,7 @@ function renderDetail(triplet) {
         ${avy?.data ? `Avalanche forecast: ${esc(avy.data.center)}.` : ''}
         The snow score doesn't include avalanche danger – read the full avalanche forecast before heading out.</p>
 
+      ${siteMinCard()}
       <div class="saved-site" id="saved-site">${savedSiteButton()}</div>`;
   }
 
@@ -768,8 +868,33 @@ function renderDetail(triplet) {
       return `<button type="button" class="btn outline block" data-remove>${icon('close')}Remove from my sites</button>`;
     }
     return `<button type="button" class="btn block" data-add>${icon('add')}Add to my sites</button>` +
-      (limitHit ? `<p class="small limit-msg">You can save up to ${MAX_SITES} sites. Remove one to add another.</p>` : '');
+      (limitHit ? limitMessage() : '');
   }
+
+  // Pro: this site's own minimum base (free users see what Pro would add).
+  function siteMinCard() {
+    if (!isSelected(triplet)) return '';
+    const [lo, hi] = MIN_BASE_RANGE;
+    if (!isPro()) {
+      return `<section class="card setting"><h3>Minimum base for this site</h3>
+        ${proLocked(`Uses your app-wide minimum (${getSettings().minBase}"). Pro lets each site have its own.`)}</section>`;
+    }
+    const own = getSettings().siteMinBase?.[triplet];
+    const v = minBaseFor(triplet);
+    return `<section class="card setting"><h3 id="site-min-label">Minimum base for this site: ${v}"${own == null ? ' (app-wide)' : ''}</h3>
+      <input type="range" id="site-min" min="${lo}" max="${hi}" step="1" value="${v}" aria-labelledby="site-min-label">
+      ${own != null ? '<button type="button" class="btn outline" data-site-min-reset>Use the app-wide minimum</button>' : ''}</section>`;
+  }
+  body.addEventListener('input', (e) => {
+    if (e.target.id === 'site-min') app.querySelector('#site-min-label').textContent = `Minimum base for this site: ${e.target.value}"`;
+  });
+  body.addEventListener('change', (e) => {
+    if (e.target.id === 'site-min') { setSiteMinBase(triplet, +e.target.value); load(); }
+  });
+  body.addEventListener('click', (e) => {
+    if (e.target.closest('[data-site-min-reset]')) { setSiteMinBase(triplet, null); load(); }
+    if (e.target.closest('[data-not-now]')) e.target.closest('.pro-limit')?.remove();
+  });
 
   body.addEventListener('click', (e) => {
     if (e.target.closest('[data-remove]')) {
@@ -949,6 +1074,36 @@ function renderSettings() {
     <div class="screen">
       <header class="topbar has-back">${backButton()}<h1>Settings</h1></header>
       <main class="content">
+        <h2 class="section-title">Pro (test)</h2>
+        <section class="card setting">
+          <label class="switch-row">
+            <span>
+              <b class="switch-title">Pretend Pro is bought</b>
+              <span class="small muted">Test only, no payment. Off = a free user (${FREE_SITES} sites, no alerts, one
+                minimum base). On = Pro (${PRO_SITES} sites, alerts, a minimum base per site). Sites saved while on Pro
+                are kept when you switch back.</span>
+            </span>
+            <input type="checkbox" id="pro" role="switch" ${s.pro ? 'checked' : ''}>
+          </label>
+          <a class="small" href="#/pro">Pro screen and "Why is there a Pro version?"</a>
+        </section>
+
+        <h2 class="section-title">Fresh-snow alerts</h2>
+        <section class="card setting" id="alerts">
+          ${isPro() ? `
+          <label class="switch-row">
+            <span>
+              <b class="switch-title">Alert me about fresh snow</b>
+              <span class="small muted">When a saved site gets at least this much new snow in 24 hours. The phone
+                apps send a notification; the web version shows it at the top of your sites.</span>
+            </span>
+            <input type="checkbox" id="alerts-on" role="switch" ${s.alertsOn ? 'checked' : ''}>
+          </label>
+          <h3 id="alert-label">New snow in 24h: ${s.alertInches}"</h3>
+          <input type="range" id="alert-in" min="1" max="24" step="1" value="${s.alertInches}" aria-labelledby="alert-label">`
+          : proLocked('Pro tells you when a saved site gets fresh snow.')}
+        </section>
+
         <h2 class="section-title">Minimum base</h2>
         <section class="card setting">
           <h3 id="min-label">Minimum base: ${s.minBase}"</h3>
@@ -1051,6 +1206,14 @@ function renderSettings() {
   hourly.addEventListener('change', () => updateSettings({ useHourly: hourly.checked }));
   const avalanche = app.querySelector('#avalanche');
   avalanche.addEventListener('change', () => updateSettings({ showAvalanche: avalanche.checked }));
+  app.querySelector('#pro').addEventListener('change', (e) => {
+    updateSettings({ pro: e.target.checked });
+    renderSettings(); // redraw the Pro-only parts
+  });
+  app.querySelector('#alerts-on')?.addEventListener('change', (e) => updateSettings({ alertsOn: e.target.checked }));
+  const alertIn = app.querySelector('#alert-in');
+  alertIn?.addEventListener('input', () => { app.querySelector('#alert-label').textContent = `New snow in 24h: ${alertIn.value}"`; });
+  alertIn?.addEventListener('change', () => updateSettings({ alertInches: +alertIn.value }));
   return null;
 }
 

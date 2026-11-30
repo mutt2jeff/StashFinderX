@@ -350,3 +350,9 @@ input[type="range"] { width: 100%; accent-color: var(--primary); height: 32px; }
 .x-tag { display: inline-block; padding: 0 6px; margin-left: 2px; border-radius: 6px; background: #C2410C; color: #fff; font-size: 0.7em; vertical-align: 2px; }
 .x-notice { border-color: #C2410C; }
 
+
+/* Pro test (BUGS.md P1, temporary) */
+.invite .btn.outline { color: var(--primary); margin-left: 8px; }
+.pro-limit { margin-top: 8px; }
+.setting .btn.block + .btn.block { margin-top: 8px; }
+.setting > .btn.outline { margin-top: 8px; }
