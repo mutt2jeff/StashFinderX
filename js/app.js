@@ -213,7 +213,7 @@ function renderPro() {
             spent fixing things when a government site changes. It also pays for continued development: new snow
             sources, new features and fixes, every season.</p>
           <p class="small"><b>No subscription. No ads. No account. Pay once and it's yours.</b></p>
-          <p class="small">Thanks for riding with it.<br>– [first name], a snowmobiler who built this for my own riding</p>
+          <p class="small">Thanks for riding with it.<br>– David, a snowmobiler who built this for my own riding</p>
         </section>
       </main>
     </div>`;
