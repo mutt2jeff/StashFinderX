@@ -263,9 +263,12 @@ export function score(days, today = todayIso(), minBaseIn = DEFAULT_MIN_BASE_IN)
   }
   const swe = latest.swe ?? latestSwe;
   const temp = latest.tobs ?? latest.tmax ?? null;
+  // Days without a report: new snow measured back then isn't the last 24/72 hours (freshOnly).
+  const stale = daysBetween(latest.date, today) > 2;
+  if (stale) { new24 = null; new72 = null; }
 
   const r = rate({ depth, new24, new72, temp }, minBaseIn);
-  if (daysBetween(latest.date, today) > 2) r.notes.push(`No report since ${shortDate(latest.date)}`);
+  if (stale) r.notes.push(`No report since ${shortDate(latest.date)}`);
 
   return {
     ...r, source: 'daily',
@@ -388,30 +391,46 @@ export function shortTime(ms, nowMs = Date.now()) {
 export function silenceNote(sig, storm = null, nowMs = Date.now()) {
   const when = shortTime(sig.sinceMs, nowMs);
   if (sig.sensorOnly) {
-    return `Snow-depth sensor not working since ${when} (temperature still reporting) – heavy snow or ice can block it. Depth and new snow are from its last reading`;
+    return `Snow-depth sensor not working since ${when} (temperature still reporting) – heavy snow or ice can block it. Base is from its last reading; snow since then isn't counted`;
   }
   if (storm?.alert) return `No report since ${when} – ${storm.alert} here, station is likely snowed in. Expect more snow than shown`;
   if (storm?.snowNow) return `No report since ${when} – snowing here per NWS, signal likely blocked. Expect more snow than shown`;
-  return `No report since ${when} – station may be snowed in or offline. Numbers are from its last report`;
+  return `No report since ${when} – station may be snowed in or offline. Base is from its last report; snow since then isn't counted`;
 }
 
 /**
  * The daily reading is the newest depth. If hourly temperature or SWE still arrive while
  * depth has stopped (Harts Pass, Nov 2026: depth once a day, then nothing after Nov 27,
  * temperature every hour), say it's the depth sensor rather than "No report since", which
- * reads as if the whole station were down, and show the current temperature. Snow numbers
- * stay as last reported.
+ * reads as if the whole station were down, and show the current temperature and SWE. The base
+ * stays as last reported; new-snow totals only while that reading is recent (freshOnly).
  */
-function depthSensorOut(daily, hours, nowMs, tz, liveTemp) {
+function depthSensorOut(daily, hours, nowMs, tz, liveTemp, minBaseIn) {
   if (!daily.asOf || daily.depthIn == null) return daily;
   const lastReport = [...hours].reverse().find((h) => h.depth != null || h.tobs != null || h.swe != null);
   if (!lastReport) return daily;
-  const sig = silence({ asOfMs: dailyReadingMs(daily.asOf, tz), lastReportMs: lastReport.t }, nowMs);
+  const depthMs = dailyReadingMs(daily.asOf, tz);
+  const sig = silence({ asOfMs: depthMs, lastReportMs: lastReport.t }, nowMs);
   if (!sig?.sensorOnly) return daily;
-  const notes = daily.notes.filter((n) => !n.startsWith('No report since'));
-  notes.unshift(silenceNote(sig, null, nowMs));
+  const fresh = freshOnly(daily.new24In, daily.new72In, depthMs, nowMs);
+  const temp = liveTemp ?? daily.tempF;
+  const r = rate({ depth: daily.depthIn, new24: fresh.new24, new72: fresh.new72, temp }, minBaseIn);
+  r.notes.unshift(silenceNote(sig, null, nowMs));
   const liveSwe = [...hours].reverse().find((h) => h.swe != null)?.swe;
-  return { ...daily, notes, silent: sig, tempF: liveTemp ?? daily.tempF, sweIn: liveSwe ?? daily.sweIn };
+  return {
+    ...daily, ...r, silent: sig, tempF: temp, sweIn: liveSwe ?? daily.sweIn,
+    new24In: fresh.new24, new72In: fresh.new72,
+  };
+}
+
+/**
+ * New-snow totals are only shown while the last depth reading is recent enough to back them:
+ * "+9" in 24h" measured 3 days ago isn't the last 24 hours (Harts Pass, Nov 30 2026). The
+ * base still shows; the note says snow since then isn't counted.
+ */
+export function freshOnly(new24, new72, depthMs, nowMs) {
+  const age = (nowMs - depthMs) / HOUR;
+  return { new24: age > 24 ? null : new24, new72: age > 72 ? null : new72 };
 }
 
 /**
@@ -425,7 +444,7 @@ export function scoreHourly(hours, days, nowMs = Date.now(), minBaseIn = DEFAULT
   // Temperature keeps arriving when only the depth sensor has stopped: show the latest.
   const liveTemp = [...hours].reverse().find((h) => h.tobs != null)?.tobs ?? null;
   if (!cur || (daily.asOf && daily.depthIn != null && cur.asOfMs < dailyReadingMs(daily.asOf, tz))) {
-    return depthSensorOut(daily, hours, nowMs, tz, liveTemp);
+    return depthSensorOut(daily, hours, nowMs, tz, liveTemp, minBaseIn);
   }
   // (daily.depthIn is null for a jumpy daily record too, so hourly readings are still checked.)
 
@@ -439,13 +458,14 @@ export function scoreHourly(hours, days, nowMs = Date.now(), minBaseIn = DEFAULT
     });
   }
 
+  const fresh = freshOnly(cur.new24 ?? daily.new24In, cur.new72 ?? daily.new72In, cur.asOfMs, nowMs);
   const inputs = {
     depth: cur.depth,
-    new24: cur.new24 ?? daily.new24In,
+    new24: fresh.new24,
     new72: null,
     temp: (sig?.sensorOnly ? liveTemp : null) ?? cur.temp ?? daily.tempF,
   };
-  inputs.new72 = atLeast24(cur.new72 ?? daily.new72In, inputs.new24);
+  inputs.new72 = atLeast24(fresh.new72, inputs.new24);
   const r = rate(inputs, minBaseIn);
   // A silent station leads its notes: it matters more than anything else on the card.
   if (sig) r.notes.unshift(silenceNote(sig, null, nowMs));
