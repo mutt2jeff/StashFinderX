@@ -212,7 +212,39 @@ export function rate({ depth, new24, new72, temp }, minBaseIn = DEFAULT_MIN_BASE
   return { score, rating: depth < minBase ? Rating.NOT_RIDEABLE : ratingFor(score), notes };
 }
 
+// ---- Depths estimated by USDA (Q3, same rules as the phone apps) ---------------------
+//
+// Some stations' depth sensors are broken but still send a number (Harts Pass, Dec 2026:
+// 208" every hour). USDA hides those and fills in only the midnight depth by hand, flagged
+// as an estimate. It's the best number there is, so it's scored, but it's labelled.
+
+/** A real sensor reading this close before a hand-set depth means the sensor works. */
+const MEASURED_WITHIN_HOURS = 12;
+
+/**
+ * Is the newest depth, at depthMs, USDA's number rather than the sensor's? edit is that
+ * reading's mark ('estimate', 'edit' or none). Healthy stations get a hand-set midnight depth
+ * now and then too, so it only counts when the sensor itself gave nothing in the hours before.
+ * An 'edit' needs hourly readings to tell, since most edits only smooth out noise.
+ */
+export function isEstimated(edit, depthMs, hours) {
+  if (!edit) return false;
+  const before = hours.filter((h) => h.t <= depthMs && h.t >= depthMs - MEASURED_WITHIN_HOURS * HOUR);
+  if (before.some((h) => h.depth != null && !h.edit)) return false;
+  return edit === 'estimate' || before.some((h) => h.t < depthMs && (h.depth != null || h.tobs != null || h.swe != null));
+}
+
+export function estimateNote(depthMs, nowMs = Date.now()) {
+  return "Snow-depth sensor isn't working. USDA estimates the depth about once a day, so new snow is approximate" +
+    (nowMs - depthMs > 24 * HOUR ? `. Snow since the last estimate (${shortTime(depthMs, nowMs)}) isn't counted` : '');
+}
+
 // ---- Daily readings (same behaviour as the Android app) -----------------------------
+
+/** Score from daily readings alone, for riders who turned hourly readings off. */
+export function scoreDaily(days, nowMs = Date.now(), minBaseIn = DEFAULT_MIN_BASE_IN, tz = -8) {
+  return depthSensorOut(score(days, localIso(new Date(nowMs)), minBaseIn), days, [], nowMs, tz, null, minBaseIn);
+}
 
 /**
  * @param days  [{date:'YYYY-MM-DD', depth, swe, tobs, tmax, tmin, prec}] any order; values may be null
@@ -404,21 +436,23 @@ export function silenceNote(sig, storm = null, nowMs = Date.now()) {
  * temperature every hour), say it's the depth sensor rather than "No report since", which
  * reads as if the whole station were down, and show the current temperature and SWE. The base
  * stays as last reported; new-snow totals only while that reading is recent (freshOnly).
+ * If that daily depth is USDA's estimate, say that instead (isEstimated).
  */
-function depthSensorOut(daily, hours, nowMs, tz, liveTemp, minBaseIn) {
+function depthSensorOut(daily, days, hours, nowMs, tz, liveTemp, minBaseIn) {
   if (!daily.asOf || daily.depthIn == null) return daily;
   const lastReport = [...hours].reverse().find((h) => h.depth != null || h.tobs != null || h.swe != null);
-  if (!lastReport) return daily;
   const depthMs = dailyReadingMs(daily.asOf, tz);
-  const sig = silence({ asOfMs: depthMs, lastReportMs: lastReport.t }, nowMs);
-  if (!sig?.sensorOnly) return daily;
+  const sig = lastReport ? silence({ asOfMs: depthMs, lastReportMs: lastReport.t }, nowMs) : null;
+  if (sig && !sig.sensorOnly) return daily;
+  const estimated = isEstimated(days.find((d) => d.date === daily.asOf)?.edit, depthMs, hours);
+  if (!sig && !estimated) return daily;
   const fresh = freshOnly(daily.new24In, daily.new72In, depthMs, nowMs);
   const temp = liveTemp ?? daily.tempF;
   const r = rate({ depth: daily.depthIn, new24: fresh.new24, new72: fresh.new72, temp }, minBaseIn);
-  r.notes.unshift(silenceNote(sig, null, nowMs));
+  r.notes.unshift(estimated ? estimateNote(depthMs, nowMs) : silenceNote(sig, null, nowMs));
   const liveSwe = [...hours].reverse().find((h) => h.swe != null)?.swe;
   return {
-    ...daily, ...r, silent: sig, tempF: temp, sweIn: liveSwe ?? daily.sweIn,
+    ...daily, ...r, silent: sig, depthEstimated: estimated, tempF: temp, sweIn: liveSwe ?? daily.sweIn,
     new24In: fresh.new24, new72In: fresh.new72,
   };
 }
@@ -444,7 +478,7 @@ export function scoreHourly(hours, days, nowMs = Date.now(), minBaseIn = DEFAULT
   // Temperature keeps arriving when only the depth sensor has stopped: show the latest.
   const liveTemp = [...hours].reverse().find((h) => h.tobs != null)?.tobs ?? null;
   if (!cur || (daily.asOf && daily.depthIn != null && cur.asOfMs < dailyReadingMs(daily.asOf, tz))) {
-    return depthSensorOut(daily, hours, nowMs, tz, liveTemp, minBaseIn);
+    return depthSensorOut(daily, days, hours, nowMs, tz, liveTemp, minBaseIn);
   }
   // (daily.depthIn is null for a jumpy daily record too, so hourly readings are still checked.)
 
@@ -468,12 +502,15 @@ export function scoreHourly(hours, days, nowMs = Date.now(), minBaseIn = DEFAULT
   inputs.new72 = atLeast24(fresh.new72, inputs.new24);
   const r = rate(inputs, minBaseIn);
   // A silent station leads its notes: it matters more than anything else on the card.
-  if (sig) r.notes.unshift(silenceNote(sig, null, nowMs));
+  const estimated = sig?.sensorOnly !== false &&
+    isEstimated(hours.find((h) => h.t === cur.asOfMs)?.edit, cur.asOfMs, hours);
+  if (estimated) r.notes.unshift(estimateNote(cur.asOfMs, nowMs));
+  else if (sig) r.notes.unshift(silenceNote(sig, null, nowMs));
   return {
     ...r, source: 'hourly',
     depthIn: inputs.depth, new24In: inputs.new24, new72In: inputs.new72,
     sweIn: cur.swe ?? daily.sweIn, tempF: inputs.temp,
     asOf: localIso(new Date(cur.asOfMs)), asOfMs: cur.asOfMs,
-    silent: sig,
+    silent: sig, depthEstimated: estimated,
   };
 }

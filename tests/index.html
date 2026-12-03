@@ -17,7 +17,7 @@
   <script type="module">
     // Same cases as the Android app's SnowScorerTest.kt, so both scorers stay identical.
     import { score, fullDepthFor, addDays, Rating, RIDEABLE_FLOOR, DEFAULT_MIN_BASE_IN,
-             currentFromHourly, scoreHourly, stationTimeToMs, dailyReadingMs, silenceNote,
+             currentFromHourly, scoreHourly, scoreDaily, stationTimeToMs, dailyReadingMs, silenceNote,
              hourlyJumpiness, NOT_SCORED } from '../js/scorer.js';
     import { mergeHours } from '../js/readings.js';
     import { summaryRow, mapRating } from '../js/snotel.js';
@@ -287,6 +287,39 @@
       ok(s.notes[0].startsWith('Snow-depth sensor not working'), s.notes[0]);
       ok(!s.notes.some((n) => n.startsWith('No report since')), s.notes.join(' | '));
       eq(s.tempF, 24.5, 'latest hourly temperature'); eq(s.sweIn, 5.6, 'latest hourly SWE');
+    });
+    // Harts Pass, Dec 2026: temperature every hour, depth only at midnight and set by USDA.
+    const midnightOnly = (edit, depths) => Array.from({ length: 89 }, (_, i) => {
+      const d = i % 24 === 0 ? depths[i / 24] ?? null : null;
+      return { t: dailyReadingMs('2026-11-21', -8) + (i - 72) * HOUR, depth: d, tobs: 22, swe: 5.9, ...(d != null && edit ? { edit } : {}) };
+    });
+    test('depth set by USDA once a day is called an estimate, and still scored (Q3)', () => {
+      for (const edit of ['estimate', 'edit']) {
+        const s = scoreHourly(midnightOnly(edit, [36, 37, 40, 43]), [], NOW, 18);
+        ok(s.depthEstimated, edit); eq(s.depthIn, 43); eq(s.new24In, 3); eq(s.new72In, 7);
+        ok(s.notes[0].startsWith("Snow-depth sensor isn't working. USDA estimates"), s.notes[0]);
+      }
+    });
+    test('midnight-only depth without a flag is not called an estimate', () => {
+      const s = scoreHourly(midnightOnly(null, [36, 37, 40, 43]), [], NOW, 18);
+      ok(!s.depthEstimated, 'not estimated'); ok(s.silent?.sensorOnly, 'sensorOnly');
+    });
+    test('one hand-set depth on a working sensor is not an estimate', () => {
+      const hrs = hourly(flat(40, 20)); hrs[39].edit = 'estimate';
+      ok(!scoreHourly(hrs, [], NOW, 18).depthEstimated, 'not estimated');
+    });
+    test('estimate only in the daily record, and with hourly readings off', () => {
+      const hrs = Array.from({ length: 30 }, (_, i) => ({ t: NOW - (30 - i) * HOUR, depth: null, tobs: 22, swe: 5.6 }));
+      const days = (edit) => [dayRow('2026-11-20', 40), { ...dayRow('2026-11-21', 43), edit }];
+      const s = scoreHourly(hrs, days('estimate'), NOW, 18);
+      eq(s.source, 'daily'); ok(s.depthEstimated, 'estimated'); eq(s.new24In, 3);
+      ok(scoreDaily(days('estimate'), NOW, 18).depthEstimated, 'daily only: estimate');
+      ok(!scoreDaily(days('edit'), NOW, 18).depthEstimated, 'daily only: an edit could be noise smoothing');
+    });
+    test('an old estimate hides new snow and says so', () => {
+      const hrs = Array.from({ length: 30 }, (_, i) => ({ t: NOW - (30 - i) * HOUR, depth: null, tobs: 22, swe: 5.6 }));
+      const s = scoreHourly(hrs, [dayRow('2026-11-17', 27), { ...dayRow('2026-11-18', 36), edit: 'estimate' }], NOW, 18);
+      ok(s.depthEstimated, 'estimated'); eq(s.new24In, null); ok(s.notes[0].includes('Snow since the last estimate'), s.notes[0]);
     });
     test('depth silent 30 hours: 24h total no longer shown, 72h total still is', () => {
       const hrs = [...hourly([...flat(70, 20), ...flat(10, 26)], { lagHours: 30 }),

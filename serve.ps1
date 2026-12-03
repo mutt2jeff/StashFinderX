@@ -66,7 +66,7 @@ try {
       $res.Headers.Add('Cache-Control', 'no-cache')
       $bytes = [IO.File]::ReadAllBytes($file)
       $res.ContentLength64 = $bytes.Length
-      $res.OutputStream.Write($bytes, 0, $bytes.Length)
+      if ($ctx.Request.HttpMethod -ne 'HEAD') { $res.OutputStream.Write($bytes, 0, $bytes.Length) }
     } else {
       $res.StatusCode = 404
     }

@@ -5,7 +5,7 @@
 //      app (data/bc-*.json, see js/bc.js), and Environment Canada forecasts (CORS-enabled).
 //  AB: Alberta Rivers' snow stations, the same way (data/ab-*.json, see js/ab.js).
 
-import { addDays, daysBetween, score, scoreHourly, shortTime, silenceNote, stationTimeToMs, todayIso } from './scorer.js';
+import { addDays, daysBetween, scoreDaily, scoreHourly, shortTime, silenceNote, stationTimeToMs, todayIso } from './scorer.js';
 import { load, save } from './store.js';
 import { mergeHours, saveReadings, savedReadings } from './readings.js';
 import { BC_STATE, BC_TZ, bcDays, bcHours, bcTriplet, isBcTriplet } from './bc.js';
@@ -230,6 +230,8 @@ export function sourceLink(st) {
 // ---- Conditions ---------------------------------------------------------------------
 
 const ELEMENT_KEYS = { SNWD: 'depth', WTEQ: 'swe', TOBS: 'tobs', TMAX: 'tmax', TMIN: 'tmin', PREC: 'prec' };
+// USDA staff changed this depth: an estimate, or an edit (often just smoothing sensor noise).
+const DEPTH_EDITS = { K: 'estimate', B: 'estimate', X: 'estimate', E: 'edit' };
 const conditionsCache = new Map(); // triplet -> { station, days, score, minBase }
 
 function toDays(stationData) {
@@ -242,6 +244,7 @@ function toDays(stationData) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
       const day = byDate.get(date) ?? { date, depth: null, swe: null, tobs: null, tmax: null, tmin: null, prec: null };
       day[key] = v.value ?? null;
+      if (key === 'depth' && DEPTH_EDITS[v.qcFlag]) day.edit = DEPTH_EDITS[v.qcFlag];
       byDate.set(date, day);
     }
   }
@@ -250,7 +253,7 @@ function toDays(stationData) {
 
 const HOURLY_KEYS = { SNWD: 'depth', TOBS: 'tobs', WTEQ: 'swe' };
 
-/** Hourly readings -> [{t (ms since epoch), depth, tobs, swe}], oldest first. */
+/** Hourly readings -> [{t (ms since epoch), depth, tobs, swe, edit?}], oldest first. */
 function toHours(stationData, tz) {
   const byT = new Map();
   for (const el of stationData?.data ?? []) {
@@ -262,6 +265,7 @@ function toHours(stationData, tz) {
       if (t == null) continue;
       const h = byT.get(t) ?? { t, depth: null, tobs: null, swe: null };
       h[key] = v.value ?? null;
+      if (key === 'depth' && DEPTH_EDITS[v.qcFlag]) h.edit = DEPTH_EDITS[v.qcFlag];
       byT.set(t, h);
     }
   }
@@ -274,10 +278,11 @@ function chunked(list) {
   return chunks;
 }
 
+// returnFlags: a depth flagged "K" is USDA's estimate, not a measurement (Q3).
 // Triplets are only digits, capitals and colons, which are safe in a query string as-is.
 const dataUrl = (triplets, elements, duration, begin, end) =>
   `${AWDB}/data?stationTriplets=${triplets.join(',')}&elements=${elements}` +
-  `&duration=${duration}&beginDate=${begin}&endDate=${end}`;
+  `&duration=${duration}&beginDate=${begin}&endDate=${end}&returnFlags=true`;
 
 /**
  * Run one request per group of up to 40 sites. Returns the data by triplet, plus the
@@ -389,7 +394,7 @@ export async function conditions(triplets, minBase, useHourly = false) {
     if (days.length || hours.length) anyData = true;
 
     const mb = typeof minBase === 'function' ? minBase(t) : minBase;
-    let s = useHourly ? scoreHourly(hours, days, now, mb, tz) : score(days, today, mb);
+    let s = useHourly ? scoreHourly(hours, days, now, mb, tz) : scoreDaily(days, now, mb, tz);
     const couldntLoad = (dailyFailed || hourlyFailed) && !days.length && !hours.length;
     if (couldntLoad) s = { ...s, notes: [province ? `Couldn't load ${province.label} snow data – try refreshing` : "Couldn't reach NRCS – try refreshing"] };
 

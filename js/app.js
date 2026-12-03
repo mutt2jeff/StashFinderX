@@ -9,7 +9,7 @@ import {
   getSettings, updateSettings, onSettingsChange, toggleSite, isSelected, removeSite, restoreSite,
   FREE_SITES, PRO_SITES, PRO_PRICE, isPro, siteLimit, minBaseFor, setSiteMinBase, alertsActive,
 } from './store.js';
-import { MIN_BASE_RANGE, RIDEABLE_FLOOR, FULL_FRESH_IN, fullDepthFor, addDays, shortTime, daysBetween, localIso } from './scorer.js';
+import { MIN_BASE_RANGE, RIDEABLE_FLOOR, FULL_FRESH_IN, fullDepthFor, addDays, shortTime, daysBetween, dailyReadingMs, localIso } from './scorer.js';
 
 const app = document.getElementById('app');
 
@@ -46,6 +46,11 @@ const fmtShort = (iso) => isoToDate(iso).toLocaleDateString('en-US', { month: 's
  * otherwise; "(saved)" when NRCS didn't answer and the phone's saved readings are shown.
  */
 function readingTime(s, c = {}) {
+  // Broken depth sensor: the depth is USDA's estimate, made about once a day (Q3).
+  if (s.depthEstimated) {
+    const at = s.asOfMs ?? dailyReadingMs(s.asOf, c.station?.tz ?? -8);
+    return `Depth estimated by USDA · ${shortTime(at)}`;
+  }
   if (s.source === 'hourly' && s.asOfMs) {
     const when = shortTime(s.asOfMs);
     // Our BC or Alberta data feed is behind: that's not the station's fault.
@@ -64,6 +69,9 @@ function readingTime(s, c = {}) {
   }
   return s.asOf ? `Daily reading · ${fmtShort(s.asOf)}${c.dailyFromSave ? ' (saved)' : ''}` : '';
 }
+
+/** Silent station or estimated depth: the reading time is shown in orange. */
+const needsCare = (s) => !!(s.silent || s.depthEstimated);
 
 const badge = (s, large = false) =>
   `<div class="badge ${s.rating.key}${large ? ' lg' : ''}" role="img" aria-label="Snow score ${s.score}, ${s.rating.label}">` +
@@ -388,7 +396,7 @@ function siteCard(c, rank) {
           ${metric('Temp', degF(s.tempF))}
         </div>
         ${s.notes[0] ? `<div class="note">${esc(s.notes[0])}</div>` : ''}
-        <div class="asof${s.silent ? ' warn' : ''}">${esc(readingTime(s, c))}</div>
+        <div class="asof${needsCare(s) ? ' warn' : ''}">${esc(readingTime(s, c))}</div>
       </div>
     </a>`;
 }
@@ -628,7 +636,7 @@ function renderSites() {
     if (s) {
       info = `<div class="line">Base ${inches(s.depthIn)} · ${newInches(s.new72In)} in 72h · ${degF(s.tempF)}</div>` +
         (s.notes[0] ? `<div class="note" style="margin-top:2px">${esc(s.notes[0])}</div>` : '') +
-        `<div class="asof${s.silent ? ' warn' : ''}">${esc(readingTime(s, c))}</div>`;
+        `<div class="asof${needsCare(s) ? ' warn' : ''}">${esc(readingTime(s, c))}</div>`;
     } else if (status === 'loading') {
       info = '<div class="small muted">Loading latest snow…</div>';
     } else {
@@ -808,7 +816,7 @@ function renderDetail(triplet) {
           ${badge(s, true)}
           <div>
             <div>${esc(api.stationSubtitle(c.station))}</div>
-            ${s.asOf ? `<div class="small ${s.silent ? 'asof warn' : 'muted'}">${esc(readingTime(s, c))}${s.source === 'hourly' && !s.silent ? ' · hourly' : ''}</div>` : ''}
+            ${s.asOf ? `<div class="small ${needsCare(s) ? 'asof warn' : 'muted'}">${esc(readingTime(s, c))}${s.source === 'hourly' && !needsCare(s) ? ' · hourly' : ''}</div>` : ''}
             <div class="notes">${s.notes.map((n) => `• ${esc(n)}`).join('<br>')}</div>
           </div>
         </div>
@@ -823,7 +831,7 @@ function renderDetail(triplet) {
 
       ${c.hours?.length ? `
         <h2 class="section-title">Last 48 hours (hourly)</h2>
-        <section class="card chart">${hourlyChart(c.hours, s.silent)}</section>` : ''}
+        <section class="card chart">${hourlyChart(c.hours, s.silent, s.depthEstimated)}</section>` : ''}
 
       <h2 class="section-title">Snow depth – last ${c.days.length} days</h2>
       <section class="card chart">${depthChart(c.days)}</section>
@@ -1006,8 +1014,9 @@ function depthChart(days) {
  * the chart runs up to now with the silent stretch shaded "No signal". If only the depth
  * sensor has stopped (temperature still arriving, like Harts Pass in Nov 2026), the
  * temperature line is still drawn, the stretch is shaded "No depth data" and a note says so.
+ * estimated: the few bars are USDA's estimates (Q3), and the note says that instead.
  */
-function hourlyChart(hours, silent = null) {
+function hourlyChart(hours, silent = null, estimated = false) {
   const HOUR = 3600000;
   const lastRow = hours[hours.length - 1].t;
   const latest = silent ? Math.max(lastRow, Math.floor((Date.now() - HOUR) / HOUR) * HOUR) : lastRow;
@@ -1070,7 +1079,9 @@ function hourlyChart(hours, silent = null) {
   out += `<line class="axis" x1="0" x2="${W}" y1="${top + chartH}" y2="${top + chartH}"/>`;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Hourly snow depth and temperature, last 48 hours">${out}</svg>` +
     '<p class="small muted" style="margin-top:6px">Bars: snow depth · Line: air temperature</p>' +
-    (depthOut ? '<p class="small depth-out">This station\'s snow-depth sensor isn\'t working right now, so there are no new depth bars. ' +
+    (estimated ? '<p class="small depth-out">This station\'s snow-depth sensor isn\'t working. The depth bars are USDA\'s estimates, about one a day. ' +
+      'Temperature is still coming in, so the line is current.</p>'
+    : depthOut ? '<p class="small depth-out">This station\'s snow-depth sensor isn\'t working right now, so there are no new depth bars. ' +
       'Temperature is still coming in, so the line is current.</p>' : '');
 }
 
