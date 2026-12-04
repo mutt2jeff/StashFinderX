@@ -99,6 +99,12 @@ export function findZone(features, lat, lon) {
 
 // ---- Text ---------------------------------------------------------------------------
 
+/** The link if it's an ordinary web address, else null: never javascript:, tel: and so on (S5). */
+export function webLink(url) {
+  const s = String(url ?? '').trim();
+  return /^https?:\/\/[a-z0-9.-]+(:\d+)?([/?#]\S*)?$/i.test(s) ? s : null;
+}
+
 /** Forecast text arrives as HTML; show it as plain text so nothing from it runs in the app. */
 export function htmlToText(html) {
   if (!html) return '';
@@ -155,7 +161,7 @@ export function usForecastFrom(feature, distanceMi, product) {
     region: 'US',
     zone: product?.forecast_zone?.find?.((z) => z.id === feature.id)?.name ?? p.name,
     center: p.center,
-    url: product?.forecast_zone?.find?.((z) => z.id === feature.id)?.url || p.link || p.center_link,
+    url: webLink(product?.forecast_zone?.find?.((z) => z.id === feature.id)?.url) || webLink(p.link) || webLink(p.center_link),
     distanceMi,
     offSeason: !!p.off_season,
     overall,
@@ -219,7 +225,7 @@ export function caForecastFrom(j) {
     region: 'CA',
     zone: shortRegionName(title),
     center: j.owner?.display || 'Avalanche Canada',
-    url: j.url,
+    url: webLink(j.url),
     distanceMi: 0,
     offSeason: early,
     overall: levelsMax(today?.map((b) => b.level) ?? []),

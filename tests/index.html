@@ -26,7 +26,7 @@
     import { abTriplet, isAbTriplet, albertaTimeToMs, splitName, isDuplicateOrRetired, snowStations, parseTable, toHourly, buildAbData } from '../js/ab.js';
     import { ecccWarningName, ecccPeriods } from '../js/api.js';
     import { acisValue, acisOperator, acisName, acisTriplet, isAcisTriplet, buildAcisData, acisDays, acisZone, acisTz } from '../js/acis.js';
-    import { dangerLevel, inGeometry, milesToGeometry, findZone, htmlToText, usForecastFrom, caForecastFrom, shortRegionName } from '../js/avalanche.js';
+    import { dangerLevel, inGeometry, milesToGeometry, findZone, htmlToText, webLink, usForecastFrom, caForecastFrom, shortRegionName } from '../js/avalanche.js';
 
     const today = '2026-01-10';
     const series = (depths, temp = 20) =>
@@ -562,6 +562,12 @@
       eq(nearHit.feature.id, 1); ok(nearHit.distanceMi > 4 && nearHit.distanceMi < 7, `distance ${nearHit.distanceMi}`);
       eq(findZone(zones, 40.5, -121), null, 'too far');
       eq(findZone(zones, 40.5, -119.5).distanceMi, 0, 'inside');
+    });
+    test('only ordinary web links from avalanche centers are kept (S5)', () => {
+      for (const u of ['https://www.sierraavalanchecenter.org/', 'http://www.esavalanche.org', 'https://avalanche.ca/map?panel=f/x#top', 'https://btac/']) eq(webLink(u), u);
+      for (const u of ['javascript:alert(1)', 'tel:5551234', 'www.example.org', 'https://user@evil.example/', 'https://', '', null]) eq(webLink(u), null, String(u));
+      const f = usForecastFrom({ id: 1, properties: { link: 'javascript:alert(1)', center_link: 'http://center.example/' } }, 0, null);
+      eq(f.url, 'http://center.example/', 'falls back to the center');
     });
     test('forecast HTML becomes plain text (nothing from it can run)', () => {
       eq(htmlToText('<p>Large <b>and</b> dangerous.</p><p>Avoid<br>wind slabs.<script>x()<\/script><img src=x onerror=alert(1)></p>'),
